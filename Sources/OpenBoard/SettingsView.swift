@@ -456,6 +456,9 @@ private struct DataSettings: View {
                     }
                     .settingAnchor(.transfer)
                 }
+                if let sync = CloudSync.current {
+                    SyncSection(sync: sync)
+                }
             } else {
                 Text("Your data could not be opened.")
                     .foregroundStyle(.secondary)
@@ -467,5 +470,45 @@ private struct DataSettings: View {
     private var lastBackupText: String {
         guard lastBackupAt > 0 else { return "Never" }
         return Date(timeIntervalSince1970: lastBackupAt).formatted(date: .abbreviated, time: .shortened)
+    }
+}
+
+/// Settings › Data › Sync: the Turso database this Mac shares its data with.
+private struct SyncSection: View {
+    let sync: CloudSync
+    @ViewState private var url = ""
+    @ViewState private var token = ""
+
+    var body: some View {
+        Section {
+            TextField("Database URL", text: $url, prompt: Text("libsql://name-org.turso.io"))
+                .autocorrectionDisabled()
+            SecureField("Token", text: $token)
+            LabeledContent("Status") {
+                Text(sync.status)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.trailing)
+                    .textSelection(.enabled)
+            }
+            HStack {
+                Spacer()
+                Button("Sync Now") { sync.syncNow() }
+                    .disabled(!sync.settings.isOn || sync.isSyncing)
+                Button(url.trimmingCharacters(in: .whitespaces).isEmpty && sync.settings.isOn ? "Turn Off" : "Save") {
+                    sync.save(url: url, token: token)
+                    url = sync.settings.url
+                }
+                .disabled(url == sync.settings.url && token == sync.settings.token)
+            }
+        } header: {
+            Text("Sync")
+        } footer: {
+            Text("Keeps this Mac and the iPhone app the same through your own Turso database. Paste the database URL and a token from the Turso dashboard, the same two on each device. Your data stays in the file above too, so the app works offline. Clear the URL to turn sync off.")
+                .foregroundStyle(.secondary)
+        }
+        .onAppear {
+            url = sync.settings.url
+            token = sync.settings.token
+        }
     }
 }

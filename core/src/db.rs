@@ -58,7 +58,8 @@ pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
         transaction.pragma_update(None, "user_version", index as i64 + 1)?;
         transaction.commit()?;
     }
-    Ok(())
+    // After the migrations: one that rebuilds a table drops its triggers, and this puts them back.
+    crate::sync::install(conn)
 }
 
 fn create_projects_and_tasks(conn: &Connection) -> Result<(), CoreError> {

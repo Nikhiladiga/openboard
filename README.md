@@ -15,8 +15,9 @@ A small, native project manager for one person, on your Mac, with room for your 
 
 <p align="center"><img src="site/shared/shots/readme-board.webp" alt="OpenBoard: a project's board in Kanban, with its modules and labels in the sidebar on a lavender theme." width="900"></p>
 
-No accounts, no cloud, no seats. Your data stays in one file on your Mac, and you can export it as
-JSON whenever you like.
+No accounts, no seats, and no cloud unless you add your own: your data stays in one file on your
+Mac, you can export it as JSON whenever you like, and you can [sync](#sync) it with the
+[iPhone app](#iphone) through a database that is yours.
 
 | The whole app | CPU when idle | Memory when idle | Accounts to make |
 | --- | --- | --- | --- |
@@ -106,6 +107,45 @@ Notes are Markdown, formatted as you type; the line with the caret shows its mar
 swipe on the sidebar goes to the next project. Right-click a project or a pin to move it. The app
 icon is chosen in Settings.
 
+## iPhone
+
+The same Rust core with a SwiftUI app for iPhone and iPad, in `ios/`: Home, each project's board
+(swipe between lanes, hold a card to drag it or open its menu), list, modules and labels, work
+items with their history, search, the archive, and JSON export and import. It isn't in the App
+Store; build it on a Mac and sideload it.
+
+Requirements: Xcode 26 (the app, not only the Command Line Tools), Rust, and XcodeGen
+(`brew install xcodegen`).
+
+```bash
+ios/build.sh            # writes dist/OpenBoard.ipa, unsigned
+ios/build.sh --xcode    # or open the project in Xcode and run it in the Simulator
+```
+
+Install `dist/OpenBoard.ipa` with [Sideloadly](https://sideloadly.io) or AltStore, which sign it
+with your Apple ID. With a free Apple ID the app has to be installed again every 7 days; your data
+stays on the phone as long as the new install replaces the old one, and in your Turso database if
+sync is on.
+
+## Sync
+
+The Mac app and the iPhone app can share their data through a [Turso](https://turso.tech) database
+of your own (the free plan is enough). Each device still keeps everything in its own file and works
+offline; a change is pushed a few seconds after you make it, and changes from other devices arrive
+within half a minute, or when you pull down on Home.
+
+1. Create a database in the Turso dashboard, or with `turso db create openboard`.
+2. Copy its URL (`turso db show openboard --url`, it starts with `libsql://`) and make a token
+   (`turso db tokens create openboard`).
+3. Paste both into Settings › Data › Sync on the Mac and Settings › Sync on the iPhone.
+
+The device you set up first sends everything it has; the others receive it and add their own.
+When the same work item changed on two devices, the later change wins; a deleted item stays
+deleted. Clear the URL to turn sync off. The database holds one row per project, lane, work item,
+and so on in the table `ob_row`, as JSON; the views `ob_project` and `ob_task` read them as columns.
+The token is kept in the data file on each device, so treat that file like the token itself.
+Device clocks decide which change is later, so keep them set automatically.
+
 ## Windows
 
 Download `OpenBoard-windows-x64.zip` (or `-arm64`) from
@@ -164,8 +204,9 @@ Agents use the same names and rules as the app, and archive instead of delete. T
 
 ```text
 SwiftUI app (Sources/OpenBoard)    GTK 4 app (linux/, Rust)    WinUI 3 app (windows/, C#)
-   |  Swift bindings (UniFFI)         |  direct crate dep         |  JSON C ABI (core/src/ffi.rs)
-Rust core (core/): models, rules, SQLite, export and import, the agent command
+SwiftUI app for iPhone (ios/)         |  direct crate dep         |  JSON C ABI (core/src/ffi.rs)
+   |  Swift bindings (UniFFI)         |                           |
+Rust core (core/): models, rules, SQLite, export and import, sync, the agent command
 ```
 
 Data lives in `~/Library/Application Support/OpenBoard/OpenBoard.sqlite`. The website is in

@@ -11,6 +11,7 @@ use crate::model::{
     validate_date,
 };
 use crate::search::{SearchIndex, SearchResults};
+use crate::sync::{self, SyncSettings, SyncSummary, SyncTransport};
 use crate::transfer::{self, ImportMode, ImportSummary};
 
 pub const IN_MEMORY: &str = ":memory:";
@@ -19,6 +20,8 @@ pub const IN_MEMORY: &str = ":memory:";
 pub struct ProjectStore {
     connection: Mutex<Connection>,
     search_index: Mutex<SearchIndex>,
+    /// Held for the length of a sync, so two never run at once.
+    syncing: Mutex<()>,
 }
 
 #[uniffi::export]
@@ -34,7 +37,11 @@ impl ProjectStore {
             Connection::open(&path)?
         };
         db::prepare(&connection)?;
-        Ok(Arc::new(Self { connection: Mutex::new(connection), search_index: Mutex::default() }))
+        Ok(Arc::new(Self {
+            connection: Mutex::new(connection),
+            search_index: Mutex::default(),
+            syncing: Mutex::default(),
+        }))
     }
 
     pub fn projects(&self, include_archived: bool) -> Result<Vec<Project>, CoreError> {
@@ -657,10 +664,32 @@ impl ProjectStore {
     pub fn import_json(&self, json: String, mode: ImportMode) -> Result<ImportSummary, CoreError> {
         transfer::import(&mut self.connection(), &json, mode)
     }
+
+    /// The Turso database this store syncs with, and how the last sync went.
+    pub fn sync_settings(&self) -> Result<SyncSettings, CoreError> {
+        sync::settings(&self.connection())
+    }
+
+    /// Saves the database URL (`libsql://…` or `https://…`) and its token. An empty URL turns sync off.
+    pub fn set_sync_settings(&self, url: String, token: String) -> Result<SyncSettings, CoreError> {
+        sync::set_settings(&self.connection(), &url, &token)
+    }
+
+    /// Pulls what other devices changed, then pushes what changed here. Call it off the main thread:
+    /// it waits on the network, though it only holds the store while reading or writing the file.
+    /// When a sync is already running this returns at once with nothing done.
+    pub fn sync(&self, transport: Arc<dyn SyncTransport>) -> Result<SyncSummary, CoreError> {
+        let _running = match self.syncing.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(SyncSummary::default()),
+        };
+        sync::run(&|| self.connection(), transport.as_ref())
+    }
 }
 
 impl ProjectStore {
-    fn connection(&self) -> MutexGuard<'_, Connection> {
+    pub(crate) fn connection(&self) -> MutexGuard<'_, Connection> {
         self.connection.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
