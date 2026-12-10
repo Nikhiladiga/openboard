@@ -17,6 +17,8 @@ struct TaskDetailScreen: View {
     @State private var loaded = false
     @State private var confirmingDelete = false
     @State private var editingNotes = false
+    /// Typing the first character of empty notes must not swap the field for the formatted view.
+    @FocusState private var notesFocused: Bool
 
     var body: some View {
         Group {
@@ -77,6 +79,10 @@ struct TaskDetailScreen: View {
             if editingNotes || notes.isEmpty {
                 TextField("Notes (Markdown)", text: task.notes, axis: .vertical)
                     .lineLimit(3...)
+                    .focused($notesFocused)
+                    .onChange(of: notesFocused) { _, focused in
+                        if focused { editingNotes = true }
+                    }
             } else {
                 MarkdownText(text: notes) { line in
                     task.wrappedValue.notes = MarkdownText.togglingCheck(in: notes, line: line)
