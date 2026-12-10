@@ -77,6 +77,7 @@ struct ProjectScreen: View {
                         }
                     }
                 }
+                .background(ThemeBackdrop(project: project))
                 .tint(Palette.color(project.color))
             } else {
                 ContentUnavailableView("Project Not Found", systemImage: "questionmark.folder")
@@ -186,7 +187,7 @@ private struct LaneColumn: View {
                             guard let id = ids.first else { return false }
                             return move(id, lane, task)
                         }
-                        .contextMenu { TaskMenu(task: task, lanes: data.lanes, app: app) }
+                        .contextMenu { TaskMenu(task: task, lanes: data.lanes, isPinned: data.isPinned(task), app: app) }
                     }
                 }
                 .padding(.horizontal, 8)
@@ -194,7 +195,7 @@ private struct LaneColumn: View {
             }
         }
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(uiColor: .secondarySystemBackground))
+            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.regularMaterial)
         )
         .dropDestination(for: String.self) { ids, _ in
             guard let id = ids.first else { return false }
@@ -217,6 +218,9 @@ private struct TaskCard: View {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
+                if data.isPinned(task) {
+                    Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary).accessibilityLabel("Pinned")
+                }
                 if task.priority != .noPriority {
                     PriorityIcon(priority: task.priority)
                 }
@@ -254,10 +258,20 @@ private struct TaskCard: View {
 struct TaskMenu: View {
     let task: TaskItem
     let lanes: [Lane]
+    let isPinned: Bool
     /// Handed in, not read from the environment: a menu is shown outside the view that made it.
     let app: AppState
 
     var body: some View {
+        Button {
+            if isPinned {
+                app.perform { try app.store.unpinItem(kind: .task, itemId: task.id) }
+            } else {
+                app.perform { try app.store.pinItem(kind: .task, itemId: task.id) }
+            }
+        } label: {
+            Label(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin")
+        }
         if task.status != .done {
             Button {
                 app.perform { try app.store.setTaskStatus(id: task.id, status: .done) }
@@ -304,6 +318,7 @@ private struct TaskListView: View {
             )
         } else {
             List {
+                PinnedSection(project: project, data: data)
                 ForEach(data.lanes) { lane in
                     let tasks = data.tasks(in: lane)
                     if !tasks.isEmpty {
@@ -316,6 +331,28 @@ private struct TaskListView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+        }
+    }
+}
+
+/// What the project has pinned, first in the list: work items and modules, in the order they were pinned.
+private struct PinnedSection: View {
+    let project: Project
+    let data: ProjectData
+
+    var body: some View {
+        if !data.pins.isEmpty {
+            Section {
+                TaskRows(tasks: data.pinnedTasks, project: project, data: data)
+                ForEach(data.pinnedModules) { module in
+                    NavigationLink(value: Route.module(projectID: project.id, moduleID: module.id)) {
+                        Label(module.name, systemImage: "square.stack.3d.up")
+                    }
+                }
+            } header: {
+                Label("Pinned", systemImage: "pin")
+            }
         }
     }
 }
@@ -330,7 +367,7 @@ struct TaskRows: View {
     var body: some View {
         ForEach(tasks) { task in
             NavigationLink(value: Route.task(projectID: project.id, taskID: task.id)) {
-                TaskRow(task: task, project: project, labels: data.labels(of: task))
+                TaskRow(task: task, project: project, labels: data.labels(of: task), isPinned: data.isPinned(task))
             }
             .swipeActions(edge: .leading) {
                 if task.status != .done {
@@ -350,7 +387,7 @@ struct TaskRows: View {
                 }
                 .tint(.orange)
             }
-            .contextMenu { TaskMenu(task: task, lanes: data.lanes, app: app) }
+            .contextMenu { TaskMenu(task: task, lanes: data.lanes, isPinned: data.isPinned(task), app: app) }
         }
     }
 }
@@ -383,6 +420,19 @@ private struct ModulesView: View {
                     }
                     .padding(.vertical, 2)
                 }
+                .swipeActions(edge: .leading) {
+                    let pinned = data.isPinned(module)
+                    Button {
+                        if pinned {
+                            app.perform { try app.store.unpinItem(kind: .module, itemId: module.id) }
+                        } else {
+                            app.perform { try app.store.pinItem(kind: .module, itemId: module.id) }
+                        }
+                    } label: {
+                        Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin")
+                    }
+                    .tint(.indigo)
+                }
                 .swipeActions(edge: .trailing) {
                     Button(role: .destructive) {
                         app.perform { try app.store.deleteModule(id: module.id) }
@@ -403,6 +453,7 @@ private struct ModulesView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
         .sheet(item: $editing) { draft in
             ModuleEditor(draft: draft)
         }
@@ -508,6 +559,7 @@ private struct LabelsView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
         .sheet(item: $editing) { draft in
             LabelEditor(draft: draft)
         }

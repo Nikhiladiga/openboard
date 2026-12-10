@@ -126,6 +126,7 @@ struct TaskRow: View {
     let project: Project?
     let labels: [TaskLabel]
     var showsStatus = true
+    var isPinned = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -138,6 +139,9 @@ struct TaskRow: View {
                     PriorityIcon(priority: task.priority)
                 }
                 Spacer(minLength: 0)
+                if isPinned {
+                    Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary).accessibilityLabel("Pinned")
+                }
                 if showsStatus {
                     Image(systemName: task.status.symbol)
                         .font(.caption)

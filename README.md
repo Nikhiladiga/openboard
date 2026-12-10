@@ -110,8 +110,9 @@ icon is chosen in Settings.
 ## iPhone
 
 The same Rust core with a SwiftUI app for iPhone and iPad, in `ios/`: Home, each project's board
-(swipe between lanes, hold a card to drag it or open its menu), list, modules and labels, work
-items with their history, search, the archive, and JSON export and import. It isn't in the App
+(swipe between lanes, hold a card to drag it or open its menu), list, modules and labels, pins,
+project themes, work items with Markdown notes and their history, search, the archive, and JSON
+export and import. It isn't in the App
 Store; build it on a Mac and sideload it.
 
 Requirements: Xcode 26 (the app, not only the Command Line Tools), Rust, and XcodeGen
@@ -143,7 +144,9 @@ The device you set up first sends everything it has; the others receive it and a
 When the same work item changed on two devices, the later change wins; a deleted item stays
 deleted. Clear the URL to turn sync off. The database holds one row per project, lane, work item,
 and so on in the table `ob_row`, as JSON; the views `ob_project` and `ob_task` read them as columns.
-The token is kept in the data file on each device, so treat that file like the token itself.
+To check sync against your own database before trusting it with data, run
+`OPENBOARD_TURSO_URL=libsql://… OPENBOARD_TURSO_TOKEN=… cargo test real_turso_database -- --ignored --nocapture`
+in `core/` with a database that holds nothing yet. The token is kept in the data file on each device, so treat that file like the token itself.
 Device clocks decide which change is later, so keep them set automatically.
 
 ## Windows

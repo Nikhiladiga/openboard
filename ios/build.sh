@@ -83,7 +83,8 @@ if [[ " $* " == *" --xcode "* ]]; then
 fi
 
 echo "app"
-log=$(mktemp)
+# Kept in the repository folder so a failed build can be read there.
+log="$root/$generated/build.log"
 if ! xcodebuild -project "$project" -scheme OpenBoard -configuration Release -sdk iphoneos \
     -destination "generic/platform=iOS" -derivedDataPath "$derived" \
     MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$(date +%Y%m%d%H%M)" \
@@ -93,7 +94,6 @@ if ! xcodebuild -project "$project" -scheme OpenBoard -configuration Release -sd
   echo "build failed; the whole log is $log"
   exit 1
 fi
-rm -f "$log"
 
 app="$derived/Build/Products/Release-iphoneos/OpenBoard.app"
 [[ -d "$app" ]] || { echo "build failed: $app is missing"; exit 1; }

@@ -171,6 +171,7 @@ struct ProjectData: Equatable {
     var tasks: [TaskItem] = []
     var labels: [TaskLabel] = []
     var modules: [Module] = []
+    var pins: [Pin] = []
 
     @MainActor
     static func load(_ projectID: String, from app: AppState) -> ProjectData {
@@ -178,7 +179,8 @@ struct ProjectData: Equatable {
             lanes: (try? app.store.lanes(projectId: projectID)) ?? [],
             tasks: (try? app.store.tasks(projectId: projectID)) ?? [],
             labels: (try? app.store.labels(projectId: projectID)) ?? [],
-            modules: (try? app.store.modules(projectId: projectID)) ?? []
+            modules: (try? app.store.modules(projectId: projectID)) ?? [],
+            pins: (try? app.store.pins(projectId: projectID)) ?? []
         )
     }
 
@@ -193,6 +195,23 @@ struct ProjectData: Equatable {
     func module(of task: TaskItem) -> Module? {
         guard let id = task.moduleId else { return nil }
         return modules.first { $0.id == id }
+    }
+
+    func isPinned(_ task: TaskItem) -> Bool {
+        pins.contains { $0.kind == .task && $0.itemId == task.id }
+    }
+
+    func isPinned(_ module: Module) -> Bool {
+        pins.contains { $0.kind == .module && $0.itemId == module.id }
+    }
+
+    /// Pinned work items and modules, in pin order.
+    var pinnedTasks: [TaskItem] {
+        pins.filter { $0.kind == .task }.compactMap { pin in tasks.first { $0.id == pin.itemId } }
+    }
+
+    var pinnedModules: [Module] {
+        pins.filter { $0.kind == .module }.compactMap { pin in modules.first { $0.id == pin.itemId } }
     }
 
     func lane(_ id: String) -> Lane? {

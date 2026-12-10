@@ -593,3 +593,107 @@ fn three_devices_doing_random_things_end_up_the_same() {
         assert_eq!(contents(&devices[0]), contents(&late), "seed {seed}");
     }
 }
+
+/// Sends requests with the `curl` command, for the test below.
+struct Curl;
+
+impl SyncTransport for Curl {
+    fn post(&self, url: String, token: String, body: String) -> HttpReply {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let failed = |error: String| HttpReply { status: 0, body: String::new(), error };
+        let child = Command::new("curl")
+            .args(["-sS", "-X", "POST", "--max-time", "30", "-H", "Content-Type: application/json"])
+            .args([
+                "-H",
+                &format!("Authorization: Bearer {token}"),
+                "--data-binary",
+                "@-",
+                "-w",
+                "\n%{http_code}",
+                &url,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn();
+        let mut child = match child {
+            Ok(child) => child,
+            Err(error) => return failed(error.to_string()),
+        };
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(body.as_bytes());
+        }
+        let output = match child.wait_with_output() {
+            Ok(output) => output,
+            Err(error) => return failed(error.to_string()),
+        };
+        if !output.status.success() {
+            return failed(String::from_utf8_lossy(&output.stderr).trim().to_string());
+        }
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        let (body, status) = text.rsplit_once('\n').unwrap_or((text.as_str(), "0"));
+        HttpReply { status: status.trim().parse().unwrap_or(0), body: body.to_string(), error: String::new() }
+    }
+}
+
+/// The same checks against a real Turso database, to prove the statements and the wire format on
+/// Turso itself. It is skipped unless asked for:
+///
+/// ```text
+/// OPENBOARD_TURSO_URL=libsql://name-org.turso.io OPENBOARD_TURSO_TOKEN=… \
+///     cargo test real_turso_database -- --ignored --nocapture
+/// ```
+///
+/// Use a database with nothing synced to it yet: the test refuses one that holds rows, and removes
+/// its own rows when it is done.
+#[test]
+#[ignore = "needs OPENBOARD_TURSO_URL and OPENBOARD_TURSO_TOKEN"]
+fn real_turso_database() {
+    let url = std::env::var("OPENBOARD_TURSO_URL").expect("set OPENBOARD_TURSO_URL");
+    let token = std::env::var("OPENBOARD_TURSO_TOKEN").expect("set OPENBOARD_TURSO_TOKEN");
+    let curl: Arc<dyn SyncTransport> = Arc::new(Curl);
+    let open = || {
+        let store = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        store.set_sync_settings(url.clone(), token.clone()).unwrap();
+        store
+    };
+    let remote = super::Remote {
+        transport: &Curl,
+        endpoint: format!("{}/v2/pipeline", super::normalized_url(&url).unwrap()),
+        token: token.clone(),
+    };
+
+    let (mac, phone) = (open(), open());
+    // An empty store has nothing to push, so this only makes the tables and reads what is there.
+    mac.sync(curl.clone()).unwrap();
+    let rows = remote.run(vec![("SELECT COUNT(*) FROM ob_row", vec![])]).unwrap();
+    assert_eq!(rows[0].rows[0][0], json!(0), "this database already holds synced data; use an empty one");
+
+    let project = mac.create_project("Sync check".into()).unwrap();
+    let todo = first_lane(&mac, &project.id, TaskStatus::Todo);
+    let task = mac.create_task(todo.clone(), "Écrire: “quotes”, emoji 🎉, and\nnew lines".into(), false).unwrap();
+    for index in 0..(super::PUSH_ROWS + 20) {
+        mac.create_task(todo.clone(), format!("Task {index}"), false).unwrap();
+    }
+    let pushed = mac.sync(curl.clone()).unwrap();
+    println!("mac pushed {} rows", pushed.pushed);
+    assert_eq!(mac.sync(curl.clone()).unwrap(), super::SyncSummary::default());
+
+    let pulled = phone.sync(curl.clone()).unwrap();
+    println!("phone pulled {} rows", pulled.pulled);
+    assert_same(&mac, &phone);
+
+    let mut edited = phone.tasks(project.id.clone()).unwrap().into_iter().find(|item| item.id == task.id).unwrap();
+    edited.notes = "Edited on the phone".into();
+    phone.update_task(edited).unwrap();
+    phone.delete_task(phone.tasks(project.id.clone()).unwrap().last().unwrap().id.clone()).unwrap();
+    phone.sync(curl.clone()).unwrap();
+    mac.sync(curl.clone()).unwrap();
+    assert_same(&mac, &phone);
+    let views = remote.run(vec![("SELECT name FROM ob_project", vec![])]).unwrap();
+    assert_eq!(views[0].rows[0][0], json!("Sync check"));
+
+    remote.run(vec![("DELETE FROM ob_row", vec![]), ("DELETE FROM ob_meta", vec![])]).unwrap();
+    println!("real Turso database: all checks passed, test rows removed");
+}

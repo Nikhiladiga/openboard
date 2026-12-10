@@ -8,6 +8,7 @@ extension Lane: Identifiable {}
 extension TaskItem: Identifiable {}
 extension TaskLabel: Identifiable {}
 extension Module: Identifiable {}
+extension Pin: Identifiable {}
 
 extension TaskStatus {
     static let all: [TaskStatus] = [.backlog, .todo, .doing, .done]

@@ -11,6 +11,10 @@ struct ProjectEditor: View {
     @State private var icon = ""
     @State private var color = "indigo"
     @State private var notes = ""
+    @State private var themeColors: [Color] = []
+    @State private var themeIntensity = 50.0
+    /// The theme as it was loaded, so a project whose theme wasn't touched keeps the Mac's exact colors.
+    @State private var loadedTheme: [String] = []
     @State private var lanes: [Lane] = []
     @State private var loaded = false
     @State private var newLaneName = ""
@@ -40,6 +44,7 @@ struct ProjectEditor: View {
                 }
 
                 iconSection
+                themeSection
 
                 if existing != nil {
                     Section("Notes") {
@@ -101,6 +106,32 @@ struct ProjectEditor: View {
                 }
             }
             .padding(.vertical, 4)
+        }
+    }
+
+    private var themeSection: some View {
+        Section {
+            ForEach(themeColors.indices, id: \.self) { index in
+                ColorPicker("Color \(index + 1)", selection: $themeColors[index], supportsOpacity: false)
+            }
+            .onDelete { offsets in themeColors.remove(atOffsets: offsets) }
+            if themeColors.count < ProjectTheme.maxColors {
+                Button {
+                    themeColors.append(themeColors.last ?? Palette.color(color))
+                } label: {
+                    Label("Add Color", systemImage: "plus")
+                }
+            }
+            if !themeColors.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Intensity").font(.subheadline)
+                    Slider(value: $themeIntensity, in: 0...100, step: 1)
+                }
+            }
+        } header: {
+            Text("Theme")
+        } footer: {
+            Text("Up to three colors make a gradient behind the project, here and in the Mac app's window. Swipe a color to remove it; with none, the project color is used.")
         }
     }
 
@@ -176,6 +207,9 @@ struct ProjectEditor: View {
         icon = project.icon
         color = project.color
         notes = project.notes
+        themeColors = project.themeColors.compactMap { Color(hex: $0) }
+        themeIntensity = Double(min(max(project.themeIntensity, 0), 100))
+        loadedTheme = themeColors.map(\.hex)
     }
 
     private func save() {
@@ -185,11 +219,14 @@ struct ProjectEditor: View {
             project.icon = icon.trimmingCharacters(in: .whitespaces)
             project.color = color
             project.notes = notes
+            let theme = themeColors.map(\.hex)
+            if theme != loadedTheme { project.themeColors = theme }
+            project.themeIntensity = Int64(themeIntensity)
             if app.perform({ try app.store.updateProject(project: project) }) != nil { dismiss() }
         } else {
             let draft = NewProject(
                 name: name, key: key, icon: icon.trimmingCharacters(in: .whitespaces), color: color,
-                themeColors: [], themeMode: .auto, themeIntensity: 50, themeGrain: 0
+                themeColors: themeColors.map(\.hex), themeMode: .auto, themeIntensity: Int64(themeIntensity), themeGrain: 0
             )
             if app.perform({ try app.store.createProjectFrom(draft: draft) }) != nil { dismiss() }
         }

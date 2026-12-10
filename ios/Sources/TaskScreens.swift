@@ -16,6 +16,7 @@ struct TaskDetailScreen: View {
     @State private var history: [TaskChange] = []
     @State private var loaded = false
     @State private var confirmingDelete = false
+    @State private var editingNotes = false
 
     var body: some View {
         Group {
@@ -47,14 +48,15 @@ struct TaskDetailScreen: View {
             Section {
                 TextField("Title", text: task.title, axis: .vertical)
                     .font(.headline)
-                TextField("Notes", text: task.notes, axis: .vertical)
-                    .lineLimit(3...)
             }
+            notesSection(task)
             detailsSection(task)
             labelsSection(item)
             actionsSection(item)
             historySection
         }
+        .scrollContentBackground(.hidden)
+        .background(ThemeBackdrop(project: app.project(projectID)))
         .navigationTitle("\(app.project(projectID)?.key ?? "")-\(item.number)")
         .confirmationDialog("Delete this work item?", isPresented: $confirmingDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
@@ -65,6 +67,30 @@ struct TaskDetailScreen: View {
             }
         } message: {
             Text("This can't be undone. Archive it instead to keep it.")
+        }
+    }
+
+    /// Notes are Markdown: shown formatted, with checkboxes that tick, until Edit shows the text itself.
+    private func notesSection(_ task: Binding<TaskItem>) -> some View {
+        let notes = task.wrappedValue.notes
+        return Section {
+            if editingNotes || notes.isEmpty {
+                TextField("Notes (Markdown)", text: task.notes, axis: .vertical)
+                    .lineLimit(3...)
+            } else {
+                MarkdownText(text: notes) { line in
+                    task.wrappedValue.notes = MarkdownText.togglingCheck(in: notes, line: line)
+                }
+            }
+        } header: {
+            HStack {
+                Text("Notes")
+                Spacer()
+                if !notes.isEmpty {
+                    Button(editingNotes ? "Done" : "Edit") { editingNotes.toggle() }
+                        .font(.footnote)
+                }
+            }
         }
     }
 
@@ -140,6 +166,7 @@ struct TaskDetailScreen: View {
                         Label("Mark Done", systemImage: "checkmark.circle")
                     }
                 }
+                pinButton(item)
                 Button {
                     act { try app.store.archiveTask(id: item.id) }
                 } label: {
@@ -151,6 +178,20 @@ struct TaskDetailScreen: View {
             } label: {
                 Label("Delete", systemImage: "trash")
             }
+        }
+    }
+
+    private func pinButton(_ item: TaskItem) -> some View {
+        let pinned = data.isPinned(item)
+        return Button {
+            save()
+            if pinned {
+                app.perform { try app.store.unpinItem(kind: .task, itemId: item.id) }
+            } else {
+                app.perform { try app.store.pinItem(kind: .task, itemId: item.id) }
+            }
+        } label: {
+            Label(pinned ? "Unpin" : "Pin to the Top of the List", systemImage: pinned ? "pin.slash" : "pin")
         }
     }
 
