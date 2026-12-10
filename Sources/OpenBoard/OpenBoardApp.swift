@@ -37,6 +37,7 @@ struct OpenBoardApp: App {
                 .modifier(Themed())
                 .defaultAppStorage(Launch.defaults)
         }
+        .defaultSize(width: 720, height: 560)
     }
 }
 
@@ -97,6 +98,7 @@ enum Launch {
             let model = AppModel(store: store, storePath: path, defaults: defaults)
             if testStore == nil {
                 Backups.runIfDue(model: model)
+                CloudSync.start(model: model)
             }
             return .ready(model)
         } catch {

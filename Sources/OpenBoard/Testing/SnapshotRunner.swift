@@ -27,6 +27,10 @@ enum SnapshotRunner {
 
         try? await Task.sleep(for: .milliseconds(300))
         logLights(window, "at launch")
+        if ProcessInfo.processInfo.environment["APP_DRAG_RELEASE_TEST"] == "1" {
+            await checkNativeDragRelease(model: model, window: window, output: output)
+            return
+        }
         var pages = [SnapshotPage(name: "home", destination: .home)]
         if let project = model.projects.first {
             let destination = Destination.project(project.id)
@@ -43,6 +47,8 @@ enum SnapshotRunner {
             ]
         }
 
+        let boardOnly = ProcessInfo.processInfo.environment["APP_SNAPSHOT_BOARD_ONLY"] == "1"
+        if boardOnly { pages = pages.filter { $0.name.hasPrefix("kanban") } }
         for page in pages {
             for (mode, appearance) in modes {
                 NSApp.appearance = NSAppearance(named: appearance)
@@ -56,6 +62,15 @@ enum SnapshotRunner {
                 try? await Task.sleep(for: .milliseconds(800))
                 capture(window, to: output.appending(path: "\(page.name)-\(mode).png"))
             }
+        }
+        if boardOnly {
+            model.clearFilters()
+            model.dragging = nil
+            model.selectedTaskID = nil
+            await checkDrops(model: model, window: window, output: output)
+            await checkVerticalDrag(model: model, window: window, output: output)
+            NSApp.terminate(nil)
+            return
         }
         // Switching light and dark makes AppKit lay out the title bar again; the lights must stay put.
         logLights(window, "after light and dark")
@@ -90,6 +105,7 @@ enum SnapshotRunner {
             } name: { "project-settings-\($0)" }
         }
 
+        await checkSettingsSearch(model: model, window: window, output: output)
         let settingsItem = NSApp.mainMenu?.items.first?.submenu?.items.first { $0.keyEquivalent == "," }
         if let settingsItem, let action = settingsItem.action {
             NSApp.sendAction(action, to: settingsItem.target, from: settingsItem)
@@ -104,6 +120,7 @@ enum SnapshotRunner {
                     capture(settings, to: output.appending(path: "settings-\(tab.rawValue)-\(mode).png"))
                 }
             }
+            await checkSettingsWindowSearch(model: model, settings: settings, output: output)
         } else {
             log("SNAPSHOT no settings window")
         }
@@ -294,6 +311,85 @@ enum SnapshotRunner {
         try? await Task.sleep(for: .milliseconds(400))
     }
 
+    /// Finds a setting with ⌘K and presses Return: the Settings window opens on its pane with the row
+    /// highlighted. Logs `SETTINGS` lines and saves `settings-reveal.png`.
+    private static func checkSettingsSearch(model: AppModel, window: NSWindow, output: URL) async {
+        NSApp.appearance = NSAppearance(named: .aqua)
+        model.defaults.set(SettingsTab.general.rawValue, forKey: SettingKey.settingsTab)
+        press("k", [.command])
+        try? await Task.sleep(for: .milliseconds(600))
+        model.searchQuery = "frame width"
+        try? await Task.sleep(for: .milliseconds(400))
+        (window.firstResponder as? NSTextView)?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        try? await Task.sleep(for: .milliseconds(900))
+        let settings = NSApp.windows.first { $0 !== window && $0.isVisible && $0.canBecomeKey }
+        log("SETTINGS ⌘K 'frame width', Return -> search open \(model.isSearching), settings window \(settings != nil), pane \(model.defaults.string(forKey: SettingKey.settingsTab) ?? "-"), revealed \(model.revealedSetting ?? "-")")
+        if let settings { capture(settings, to: output.appending(path: "settings-reveal.png")) }
+        try? await Task.sleep(for: .milliseconds(1500))
+        log("SETTINGS highlight after 2.4 s -> revealed \(model.revealedSetting ?? "-")")
+    }
+
+    /// ⌘F in the Settings window, then typing and Return: the first match's pane opens, scrolled to its
+    /// row. The window is made short first, so the Board pane has to scroll. Logs `SETTINGS` lines and
+    /// saves `settings-search-light/dark.png` and `settings-search-reveal.png`.
+    private static func checkSettingsWindowSearch(model: AppModel, settings: NSWindow, output: URL) async {
+        let size = settings.contentRect(forFrameRect: settings.frame).size
+        log("SETTINGS window \(Int(size.width)) x \(Int(size.height))")
+        if let split = views(in: settings.contentView, of: NSSplitView.self).first, let sidebar = split.arrangedSubviews.first {
+            let before = Int(sidebar.frame.width)
+            split.setPosition(320, ofDividerAt: 0)
+            try? await Task.sleep(for: .milliseconds(200))
+            let wider = Int(sidebar.frame.width)
+            split.setPosition(0, ofDividerAt: 0)
+            try? await Task.sleep(for: .milliseconds(200))
+            log("SETTINGS sidebar \(before) pt, dragged to 320 -> \(wider) pt, to 0 -> \(Int(sidebar.frame.width)) pt, collapsed \(split.isSubviewCollapsed(sidebar))")
+        }
+        settings.setContentSize(NSSize(width: size.width, height: 400))
+        settings.makeKeyAndOrderFront(nil)
+        model.defaults.set(SettingsTab.general.rawValue, forKey: SettingKey.settingsTab)
+        NSApp.appearance = NSAppearance(named: .aqua)
+        try? await Task.sleep(for: .milliseconds(500))
+        if let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: settings.windowNumber, context: nil, characters: "f", charactersIgnoringModifiers: "f",
+            isARepeat: false, keyCode: 3
+        ) {
+            NSApp.sendEvent(event)
+        }
+        try? await Task.sleep(for: .milliseconds(400))
+        let searchField = views(in: settings.contentView, of: NSSearchField.self).first
+        let focused = (settings.firstResponder as? NSTextView)?.delegate === searchField
+        log("SETTINGS ⌘F in Settings -> search field \(searchField != nil), focused \(focused)")
+        if !focused, let searchField { settings.makeFirstResponder(searchField) }
+        guard let editor = settings.firstResponder as? NSTextView else {
+            log("SETTINGS no search field editor")
+            return
+        }
+        editor.insertText("done lanes", replacementRange: editor.selectedRange())
+        try? await Task.sleep(for: .milliseconds(500))
+        for (mode, appearance) in modes {
+            NSApp.appearance = NSAppearance(named: appearance)
+            try? await Task.sleep(for: .milliseconds(400))
+            capture(settings, to: output.appending(path: "settings-search-\(mode).png"))
+        }
+        NSApp.appearance = NSAppearance(named: .aqua)
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        try? await Task.sleep(for: .milliseconds(700))
+        let form = views(in: settings.contentView, of: NSScrollView.self)
+            .filter { !($0.documentView is NSTableView) }
+            .max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }
+        let offset = form.map { Int($0.contentView.bounds.minY) } ?? -1
+        let room = form.map { Int(($0.documentView?.frame.height ?? 0) - $0.contentView.bounds.height) } ?? -1
+        log("SETTINGS typed 'done lanes', Return -> pane \(model.defaults.string(forKey: SettingKey.settingsTab) ?? "-"), scrolled \(offset) of \(room) pt")
+        capture(settings, to: output.appending(path: "settings-search-reveal.png"))
+        settings.setContentSize(size)
+    }
+
+    private static func views<View: NSView>(in root: NSView?, of type: View.Type) -> [View] {
+        guard let root else { return [] }
+        return ((root as? View).map { [$0] } ?? []) + root.subviews.flatMap { views(in: $0, of: type) }
+    }
+
     /// Opens ⌘K the way the menu does, logs what holds the keyboard, then searches a few queries.
     private static func checkSearch(model: AppModel, window: NSWindow, output: URL) async {
         NSApp.appearance = NSAppearance(named: .aqua)
@@ -309,6 +405,12 @@ enum SnapshotRunner {
             log("SEARCH '\(query)': projects \(found.projects.map(\.name)), tasks \(found.tasks.map { "\(model.identifier(of: $0)) \($0.title)" }), modules \(found.modules.map(\.name))")
             capture(window, to: output.appending(path: "search-\(index)-light.png"))
         }
+        for query in ["dark mode", "backup", "compact", "frame wid", "settings", "accént"] {
+            log("SETTINGS '\(query)' -> \(SettingEntry.matching(query).prefix(5).map(\.title))")
+        }
+        model.searchQuery = "frame"
+        try? await Task.sleep(for: .milliseconds(400))
+        capture(window, to: output.appending(path: "search-settings-light.png"))
         NSApp.appearance = NSAppearance(named: .darkAqua)
         model.searchQuery = "page"
         try? await Task.sleep(for: .milliseconds(500))
@@ -704,6 +806,112 @@ enum SnapshotRunner {
         let lane = model.tasks.first { $0.id == task.id }.flatMap { moved in model.lanes.first { $0.id == moved.laneId } }
         log("DROP \(name): glide ended at \(landing.map { "\($0)" } ?? "-"), card at \(landed.map { "\($0)" } ?? "-"), "
             + "gap \(gap.map { String(format: "%.2f", $0) } ?? "-") pt, lane \(lane?.name ?? "-"), still dragging: \(model.dragging != nil)")
+    }
+
+    /// Exercise actual mouse delivery: controller-only tests cannot detect a recycled gesture owner.
+    private static func checkNativeDragRelease(model: AppModel, window: NSWindow, output: URL) async {
+        guard let project = model.projects.first else { exit(1) }
+        model.destination = .project(project.id)
+        model.projectTab = .workItems
+        model.clearFilters()
+        guard let lane = model.lanes.first(where: { $0.status == .todo }) else { exit(1) }
+        var added: [String] = []
+        for index in 0..<45 {
+            if let task = try? model.store.createTask(laneId: lane.id, title: "Release regression card \(index)", atTop: false) {
+                added.append(task.id)
+            }
+        }
+        model.reloadTasks()
+        try? await Task.sleep(for: .milliseconds(800))
+        let drag = model.boardDrag
+        guard let task = model.tasks(in: lane).first, let frame = drag.geometry.cards[task.id],
+              let viewport = drag.geometry.viewports[lane.id], let content = window.contentView else { exit(1) }
+        let start = CGPoint(x: frame.midX, y: frame.midY)
+        let edge = CGPoint(x: viewport.midX, y: viewport.maxY - 8)
+        func post(_ type: NSEvent.EventType, _ point: CGPoint) {
+            let location = CGPoint(x: drag.testBoardFrame.minX + point.x,
+                                   y: content.bounds.height - drag.testBoardFrame.minY - point.y)
+            guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) else { return }
+            window.sendEvent(event)
+        }
+        window.makeKeyAndOrderFront(nil)
+        log("RELEASE start=\(start) frame=\(frame) key=\(window.isKeyWindow)")
+        post(.leftMouseDown, start)
+        for step in 1...20 {
+            let t = CGFloat(step) / 20
+            post(.leftMouseDragged, CGPoint(x: start.x + (edge.x - start.x) * t,
+                                           y: start.y + (edge.y - start.y) * t))
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        log("RELEASE began=\(drag.pointer.task != nil) board=\(drag.testBoardFrame)")
+        for _ in 0..<35 {
+            post(.leftMouseDragged, edge)
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+        let sourceMeasured = drag.geometry.cards[task.id] != nil
+        let targetBeforeMotion = model.dragging?.target
+        let shifted = CGPoint(x: edge.x, y: viewport.midY)
+        post(.leftMouseDragged, shifted)
+        try? await Task.sleep(for: .milliseconds(120))
+        let followsAfterRecycling = hypot(drag.pointer.location.x - shifted.x, drag.pointer.location.y - shifted.y) < 1
+        let target = model.dragging?.target
+        let shuffledAfterRecycling = target != targetBeforeMotion
+        let endCalls = drag.testEndCalls
+        capture(window, to: output.appending(path: "release-before.png"))
+        post(.leftMouseUp, shifted)
+        try? await Task.sleep(for: .milliseconds(800))
+        capture(window, to: output.appending(path: "release-after.png"))
+        let saved = (try? model.store.tasks(projectId: project.id)) ?? []
+        let savedIndex = saved.filter { $0.laneId == lane.id && $0.archivedAt == nil }.firstIndex { $0.id == task.id }
+        let persisted = savedIndex == target?.slot && savedIndex != nil
+        log("RELEASE sourceMeasured=\(sourceMeasured) follows=\(followsAfterRecycling) shuffled=\(shuffledAfterRecycling) persisted=\(persisted) target=\(String(describing: target)) endCalls=\(drag.testEndCalls - endCalls) dragging=\(model.dragging != nil) landing=\(String(describing: drag.pointer.landing))")
+        guard !sourceMeasured, followsAfterRecycling, shuffledAfterRecycling, persisted,
+              model.dragging == nil, drag.pointer.task == nil else { exit(1) }
+        // Restore the short synthetic lane for the ordinary drop checks.
+        for id in added { try? model.store.deleteTask(id: id) }
+        model.reloadTasks()
+        _ = drag.scrollLaneBy[lane.id]?(-100_000)
+        try? await Task.sleep(for: .milliseconds(500))
+        await checkDrops(model: model, window: window, output: output)
+        exit(model.dragging == nil && drag.pointer.task == nil ? 0 : 1)
+    }
+
+    /// Long lanes must scroll with a stationary pointer at either edge, using current frames.
+    private static func checkVerticalDrag(model: AppModel, window: NSWindow, output: URL) async {
+        guard let lane = model.lanes.first(where: { $0.status == .todo }) else { return }
+        for index in 0..<45 {
+            _ = try? model.store.createTask(laneId: lane.id,
+                title: index.isMultiple(of: 3) ? "A longer regression card that wraps onto another line \(index)" : "Scroll card \(index)",
+                atTop: false)
+        }
+        model.reloadTasks()
+        try? await Task.sleep(for: .milliseconds(700))
+        let drag = model.boardDrag
+        guard let task = model.tasks(in: lane).first, let frame = drag.geometry.cards[task.id],
+              let viewport = drag.geometry.viewports[lane.id] else {
+            log("VERTICAL missing geometry")
+            exit(1)
+        }
+        func firstVisible() -> Int {
+            model.tasks(in: lane).enumerated().first { _, task in
+                task.id != drag.pointer.task?.id && (drag.geometry.cards[task.id].map { $0.intersects(viewport) && $0.height > 0 } ?? false)
+            }?.offset ?? -1
+        }
+        let start = CGPoint(x: frame.midX, y: frame.midY)
+        drag.update(task, location: CGPoint(x: viewport.midX, y: viewport.maxY - 4), start: start, model: model)
+        try? await Task.sleep(for: .milliseconds(1200))
+        let down = firstVisible()
+        capture(window, to: output.appending(path: "vertical-bottom.png"))
+        drag.update(task, location: CGPoint(x: viewport.midX, y: viewport.minY + 4), start: start, model: model)
+        try? await Task.sleep(for: .milliseconds(1200))
+        let up = firstVisible()
+        capture(window, to: output.appending(path: "vertical-top.png"))
+        drag.abandon(task, model: model)
+        try? await Task.sleep(for: .milliseconds(400))
+        log("VERTICAL first visible after down \(down), after up \(up), still dragging \(model.dragging != nil)")
+        guard down > 1, up >= 0, up < down, model.dragging == nil else { exit(1) }
     }
 
     private static let modes: [(String, NSAppearance.Name)] = [("light", .aqua), ("dark", .darkAqua)]

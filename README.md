@@ -15,8 +15,9 @@ A small, native project manager for one person, on your Mac, with room for your 
 
 <p align="center"><img src="site/shared/shots/readme-board.webp" alt="OpenBoard: a project's board in Kanban, with its modules and labels in the sidebar on a lavender theme." width="900"></p>
 
-No accounts, no cloud, no seats. Your data stays in one file on your Mac, and you can export it as
-JSON whenever you like.
+No accounts, no seats, and no cloud unless you add your own: your data stays in one file on your
+Mac, you can export it as JSON whenever you like, and you can [sync](#sync) it with the
+[iPhone app](#iphone) through a database that is yours.
 
 | The whole app | CPU when idle | Memory when idle | Accounts to make |
 | --- | --- | --- | --- |
@@ -41,7 +42,7 @@ then CPU and memory a minute after launch with the window open.
 - **Home** (⌘0): what's overdue, due this week, and in progress across every project. Each
   project's Overview, Modules, and Labels show how much is done.
 - **⌘K** searches every project (titles, ids, notes, labels, modules; words in any order, any
-  language) and runs commands.
+  language), finds settings, and runs commands.
 - **Window**: ⌘S hides the sidebar and the window buttons with it, and it peeks in from the left
   edge; the sidebar resizes by its edge; the page sits in a frame on the theme (⌥⌘F). Liquid Glass
   on macOS 26, with glass or solid cards.
@@ -68,10 +69,101 @@ Updates will install themselves in a later release. Until then, download the new
 [Releases](https://github.com/igorsyrbu/openboard/releases) and replace the app; your data stays
 where it is.
 
+## Linux
+
+The same Rust core with a GTK 4 window, in `linux/`. Ubuntu 24.04 or later (GTK 4.12 or later).
+
+From a release: download `OpenBoard-linux-x86_64.tar.gz` from the
+[latest release](https://github.com/igorsyrbu/openboard/releases/latest), unpack it, and run
+`./install.sh` in the `OpenBoard` folder.
+
+From the source:
+
+```bash
+sudo apt install build-essential libgtk-4-dev   # and Rust: https://rustup.rs
+git clone https://github.com/igorsyrbu/openboard
+cd openboard
+linux/install.sh
+```
+
+That installs `~/.local/bin/openboard`, a desktop entry, and the icon. The Inter font and the app icons
+are inside the binary, so it looks the same on any desktop. `openboard` alone opens the
+app; with arguments it is the agent command (`openboard projects`, `openboard mcp`). The data is
+`~/.local/share/OpenBoard/OpenBoard.sqlite`, with a daily JSON backup in `Backups` beside it.
+
+| The whole app | CPU when idle | Memory when idle | Video memory |
+| --- | --- | --- | --- |
+| 2.2 MB | 0.1% | 69 MB (31 MB of its own) | 0 |
+
+Measured on Ubuntu with an RTX 5060 and the sample data, 20 seconds after launch with a board open.
+It draws on the CPU by default: the GPU renderer cost 206 MB, 46 MB of video memory, and five times
+the idle CPU for the same flat window. `GSK_RENDERER=gl openboard` switches it back.
+
+Shortcuts use Ctrl where the Mac uses ⌘: Ctrl K search and commands, Ctrl N new work item,
+Ctrl Shift N new project, Ctrl 0 Home, Ctrl S sidebar, Ctrl ] and Ctrl [ move the selected item a
+lane, Ctrl Return marks it done, Alt 1 to 9 switch projects, Ctrl , Settings.
+
+Notes are Markdown, formatted as you type; the line with the caret shows its marks. A sideways
+swipe on the sidebar goes to the next project. Right-click a project or a pin to move it. The app
+icon is chosen in Settings.
+
+## iPhone
+
+The same Rust core with a SwiftUI app for iPhone and iPad, in `ios/`: Home, each project's board
+(swipe between lanes, hold a card to drag it or open its menu), list, modules and labels, pins,
+project themes, work items with Markdown notes and their history, search, the archive, and JSON
+export and import. It isn't in the App
+Store; build it on a Mac and sideload it.
+
+Requirements: Xcode 26 (the app, not only the Command Line Tools), Rust, and XcodeGen
+(`brew install xcodegen`).
+
+```bash
+ios/build.sh            # writes dist/OpenBoard.ipa, unsigned
+ios/build.sh --xcode    # or open the project in Xcode and run it in the Simulator
+```
+
+Install `dist/OpenBoard.ipa` with [Sideloadly](https://sideloadly.io) or AltStore, which sign it
+with your Apple ID. With a free Apple ID the app has to be installed again every 7 days; your data
+stays on the phone as long as the new install replaces the old one, and in your Turso database if
+sync is on.
+
+## Sync
+
+The Mac app and the iPhone app can share their data through a [Turso](https://turso.tech) database
+of your own (the free plan is enough). Each device still keeps everything in its own file and works
+offline; a change is pushed a few seconds after you make it, and changes from other devices arrive
+within half a minute, or when you pull down on Home.
+
+1. Create a database in the Turso dashboard, or with `turso db create openboard`.
+2. Copy its URL (`turso db show openboard --url`, it starts with `libsql://`) and make a token
+   (`turso db tokens create openboard`).
+3. Paste both into Settings › Data › Sync on the Mac and Settings › Sync on the iPhone.
+
+The device you set up first sends everything it has; the others receive it and add their own.
+When the same work item changed on two devices, the later change wins; a deleted item stays
+deleted. Clear the URL to turn sync off. The database holds one row per project, lane, work item,
+and so on in the table `ob_row`, as JSON; the views `ob_project` and `ob_task` read them as columns.
+To check sync against your own database before trusting it with data, run
+`OPENBOARD_TURSO_URL=libsql://… OPENBOARD_TURSO_TOKEN=… cargo test real_turso_database -- --ignored --nocapture`
+in `core/` with a database that holds nothing yet. The token is kept in the data file on each device, so treat that file like the token itself.
+Device clocks decide which change is later, so keep them set automatically.
+
+## Windows
+
+Download `OpenBoard-windows-x64.zip` (or `-arm64`) from
+[Releases](https://github.com/igorsyrbu/openboard/releases), unzip it anywhere, and run
+`OpenBoard.exe`. It needs Windows 10 version 2004 or later (Windows 11 for Mica).
+The archive includes the .NET and Windows App SDK runtimes. The Rust library uses the
+[Microsoft Visual C++ v14 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
+`bin\openboard.exe` is the agent command.
+Settings › General › “Add openboard to PATH” makes it available in every terminal. Data lives in
+`%APPDATA%\OpenBoard\OpenBoard.sqlite`, in the same format as the Mac app's.
+
 ## Build from source
 
 Requirements: macOS 15 or later, the Xcode Command Line Tools (`xcode-select --install`), and
-Rust (`brew install rustup && rustup default stable`). Xcode itself isn't needed.
+Rust 1.91 or later (`brew install rustup && rustup default stable`). Xcode itself isn't needed.
 
 ```bash
 git clone https://github.com/igorsyrbu/openboard
@@ -83,6 +175,22 @@ This builds the Rust core, generates the Swift bindings, builds the app, install
 `~/Applications/OpenBoard.app`, and links the agent command to `~/.local/bin/openboard`.
 `./build.sh --dmg` also writes `dist/OpenBoard-<version>.dmg`; `./build.sh --clean` removes all
 build output.
+
+On Windows, install Rust, the .NET 8 SDK, and Visual Studio 2022 Build Tools with the
+Desktop development with C++ workload and the Windows SDK. Run these commands from a
+Developer PowerShell at the repository root.
+
+```powershell
+Push-Location core
+cargo build --release --locked --lib --bin openboard
+Pop-Location
+dotnet publish windows/src/OpenBoard.App -c Release -r win-x64 -p:Platform=x64 `
+  -o dist/OpenBoard-windows-x64
+& .\dist\OpenBoard-windows-x64\OpenBoard.exe
+```
+
+To connect an MCP client on Windows, use the full path to `bin\openboard.exe` as the
+command and `mcp` as its only argument. It uses the same local database as the app.
 
 ## Agents
 
@@ -98,9 +206,10 @@ Agents use the same names and rules as the app, and archive instead of delete. T
 ## How it's built
 
 ```text
-SwiftUI app (Sources/OpenBoard)
-   |  generated Swift bindings (UniFFI)
-Rust core (core/): models, rules, SQLite, export and import, the agent command
+SwiftUI app (Sources/OpenBoard)    GTK 4 app (linux/, Rust)    WinUI 3 app (windows/, C#)
+SwiftUI app for iPhone (ios/)         |  direct crate dep         |  JSON C ABI (core/src/ffi.rs)
+   |  Swift bindings (UniFFI)         |                           |
+Rust core (core/): models, rules, SQLite, export and import, sync, the agent command
 ```
 
 Data lives in `~/Library/Application Support/OpenBoard/OpenBoard.sqlite`. The website is in
